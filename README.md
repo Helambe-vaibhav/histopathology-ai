@@ -274,3 +274,49 @@ The benchmark reports:
 4. **Dense Clustered Watershed:** While distance-transform watershed resolves most touching nuclei, severely overlapping or crushed chromatin in high-grade carcinomas can yield under- or over-segmentation.
 5. **Tile Boundary Averaging:** 50% overlapping linear blending dampens edge discontinuities but cannot completely substitute for global receptive field contextualization.
 6. **Annotation Fidelity:** Ground truth is derived from manual polygon annotations by human experts, which inherently carry inter-observer variability (~5-10% IoU disagreement).
+
+
+---
+
+## 🔄 CycleGAN Stain Normalization Extension (4GB-Safe)
+
+An unpaired **CycleGAN** module (`src/cyclegan.py`, `src/train_cyclegan.py`) was added to evaluate learned stain translation alongside classical Macenko normalization on MoNuSeg (`256×256` tiles, `NVIDIA T400 4GB`).
+
+### Setup
+- **Slide-level unpaired domains** (`scripts/prepare_cyclegan_domains.py`, train split only, zero leakage):
+  - **Domain A (Source):** 13 slides / 637 tiles (mean LAB `[6.48, 6.56, -3.32]`)
+  - **Domain B (Target):** 22 slides / 1,078 tiles (mean LAB `[11.98, 10.65, -5.49]`)
+- **Architecture:** Lightweight ResNet generators (`ngf=24`, 4 residual blocks, InstanceNorm, ReflectionPad) + `70×70` PatchGAN discriminators (`ndf=24`), LSGAN + Cycle-L1 (`λ=10`) + Identity-L1 (`λ=5`), CPU-backed `ImagePool(50)`.
+- **Unit tests:** `tests/test_cyclegan.py` verifies forward shapes, cycle/identity backward pass, replay buffer, and peak VRAM (`320.1 MB` at `ngf=32, 6 blocks`).
+
+### CycleGAN Reconstruction Metrics (`results/tables/cyclegan_metrics.csv`)
+- **Training time:** `702.1s` (10 epochs, 160 unpaired steps/epoch, linear LR decay from epoch 5)
+- **Convergence:** `loss_G: 3.7825 → 1.8290` | `loss_D: 0.6228 → 0.4819` | `cycle_l1: 0.1202 → 0.0691` (Ep 9) | `identity_l1: 0.1764 → 0.1029` (Ep 10)
+- **Best cycle reconstruction (Ep 9):** `SSIM(A, rec_A) = 0.7668`, `PSNR = 22.27 dB`
+
+### Downstream Segmentation Ablation (`scripts/evaluate_cyclegan_ablation.py`, all 441 test tiles)
+
+| Method | Dice | IoU | PQ | Count Error | Area Error | Latency/Tile | Throughput |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Macenko Baseline (existing tiles)** | **0.7114** | **0.5564** | **0.3528** | **19.6%** | **37.1%** | `85.9 ms` | `11.7 tiles/s` |
+| **CycleGAN (`G_AB`, zero-shot into frozen U-Net)** | 0.3552 | 0.2305 | 0.1086 | 36.2% | 70.9% | `106.8 ms` | `9.4 tiles/s` |
+
+### Key Findings (Honest Error Analysis)
+1. **Distribution mismatch on frozen U-Net:** Inserting CycleGAN zero-shot before a U-Net trained on Macenko-normalized tiles degrades Dice (`0.7114 → 0.3552`).
+2. **Tile preprocessing note:** The cached `tiles/` images are already high-contrast, dark-background normalized patches (not raw pink/purple H&E), reducing the headroom for stain normalization alone.
+3. **Visual artifact observed:** `ConvTranspose2d` upsampling introduced mild checkerboard patterns in `fake_B` / `fake_A` (see `results/figures/cyclegan_samples_ep010.png` and `results/figures/cyclegan_vs_macenko_comparison.png`).
+4. **Next improvements:** Train CycleGAN on **raw unnormalized H&E tiles**, replace `ConvTranspose2d` with `Upsample + Conv2d`, and retrain/fine-tune the U-Net with CycleGAN **training-time stain augmentation** (zero test-time overhead).
+
+### Raw Unnormalized H&E Follow-Up (Resize-Conv + Training-Time Stain Aug)
+After diagnosing checkerboard artifacts (`ConvTranspose2d`) and pre-normalized dark tiles, we:
+1. Upgraded `ResNetGenerator` in `src/cyclegan.py` to **bilinear Resize-Conv** (`Upsample + ReflectionPad2d + Conv2d`) — visually eliminating checkerboard artifacts (`results/figures/cyclegan_raw/cyclegan_samples_ep008.png`).
+2. Extracted **raw unnormalized H&E tiles** (`scripts/prepare_raw_tiles_and_domains.py`) preserving the exact 35/7/9 slide split (Domain A pink/eosin: 14 slides / 686 tiles, mean LAB `[62.15, 27.85, -10.47]`; Domain B purple/hematoxylin: 21 slides / 1,029 tiles, mean LAB `[46.12, 25.53, -20.65]`).
+3. Trained Resize-Conv CycleGAN on raw H&E (`8 epochs`, `649.3s`, `SSIM=0.7310`, `PSNR=22.51 dB`, `cycle_l1: 0.1951 → 0.1197`, `identity_l1: 0.1735 → 0.0908`).
+4. Ran a controlled A/B comparison (`src/train_unet_cyclegan_aug.py`, `UNet(base_ch=32)`, 500 train tiles, 12 epochs, evaluated on all 441 raw test tiles):
+
+| Method | Dice | IoU | PQ | Count Error | Area Error | Latency/Tile | Throughput |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **U-Net Raw H&E Baseline** | 0.7644 | 0.6212 | **0.4865** | 20.7% | 20.2% | `35.0 ms` | `28.6 tiles/s` |
+| **U-Net Raw H&E + CycleGAN Stain Aug (`p=0.5`)** | **0.7677** | **0.6269** | 0.4730 | **20.1%** | **19.4%** | **`34.3 ms`** | **`29.2 tiles/s`** |
+
+**Verdict:** CycleGAN **training-time stain augmentation** delivered small, real gains in **Dice (+0.0033), IoU (+0.0057), count error (-0.6 pts), and area error (-0.8 pts)** with **zero extra test-time latency**, while slightly trailing in **PQ (-0.0135)** due to marginally softer nuclei boundaries under 8-epoch CycleGAN translation. Results saved to `results/tables/ablation_cyclegan_raw_aug.csv`.

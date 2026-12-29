@@ -5,7 +5,15 @@ data:
   train_ratio: 0.70
   val_ratio: 0.15
   test_ratio: 0.15
-  stain_norm: "macenko"
+  stain_norm: "macenko"   # macenko | cyclegan | none
+  cyclegan:
+    manifest: "data/MoNuSeg/cyclegan_domains.json"
+    checkpoint: "results/checkpoints/cyclegan/cyclegan_best.pth"
+    ngf: 32
+    ndf: 32
+    n_residual_blocks: 6
+    lambda_cyc: 10.0
+    lambda_id: 5.0
 
 training:
   epochs: 100

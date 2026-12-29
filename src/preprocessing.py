@@ -141,41 +141,79 @@ def _rgb_to_od(image: np.ndarray, beta: float = 0.15) -> np.ndarray:
 
 def _get_stain_matrix(od_flat: np.ndarray, mask: np.ndarray, alpha: float = 1.0) -> np.ndarray:
     """
-    Estimate 2-stain matrix via SVD on OD values of tissue pixels.
+    Estimate 2-stain matrix via Macenko et al. (2009) SVD on OD values of tissue pixels.
+    Includes collinearity guard (prevents sign-flip collapse that blew up pinv(HE)).
     Returns stain_matrix of shape (2, 3): rows are H and E stain vectors.
     """
+    default_he = np.array([[0.65, 0.70, 0.29],
+                           [0.07, 0.99, 0.11]], dtype=np.float64)
     od_tissue = od_flat[mask]
-    if od_tissue.shape[0] < 10:
-        # Fallback to standard H&E stain matrix
-        return np.array([[0.644, 0.717, 0.267],
-                         [0.093, 0.954, 0.283]])
+    if od_tissue.shape[0] < 50:
+        return default_he
 
-    _, _, Vt = np.linalg.svd(od_tissue, full_matrices=False)
-    # Project onto the plane of first 2 singular vectors
-    plane = Vt[:2].T  # (3, 2)
+    # Covariance eigendecomposition (Macenko 2009) — sorted ascending, pick top 2 eigenvectors
+    _, eigvecs = np.linalg.eigh(np.cov(od_tissue.T))
+    # Top 2 eigenvectors correspond to largest variance directions
+    plane = eigvecs[:, 1:3]  # (3, 2)
+    # Orient eigenvectors to point into positive OD quadrant (prevents 180-deg flip collapse)
+    if plane[:, 0].sum() < 0:
+        plane[:, 0] = -plane[:, 0]
+    if plane[:, 1].sum() < 0:
+        plane[:, 1] = -plane[:, 1]
+
     proj = od_tissue @ plane  # (N, 2)
+    phi = np.arctan2(proj[:, 1], proj[:, 0])
+    min_phi = np.percentile(phi, alpha)
+    max_phi = np.percentile(phi, 100 - alpha)
 
-    # Find extreme vectors (robust percentile)
-    angles = np.arctan2(proj[:, 1], proj[:, 0])
-    phi1 = np.percentile(angles, alpha)
-    phi2 = np.percentile(angles, 100 - alpha)
+    v_min = plane @ np.array([np.cos(min_phi), np.sin(min_phi)])
+    v_max = plane @ np.array([np.cos(max_phi), np.sin(max_phi)])
 
-    v1 = plane @ np.array([np.cos(phi1), np.sin(phi1)])
-    v2 = plane @ np.array([np.cos(phi2), np.sin(phi2)])
+    # Ensure positive primary stain direction
+    if v_min[0] < 0:
+        v_min = -v_min
+    if v_max[0] < 0:
+        v_max = -v_max
 
-    # Ensure positive components (flip if needed)
-    if v1[0] < 0: v1 = -v1
-    if v2[0] < 0: v2 = -v2
+    # Guard against degenerate/collinear stain vectors (would blow up pinv)
+    v_min = v_min / (np.linalg.norm(v_min) + 1e-8)
+    v_max = v_max / (np.linalg.norm(v_max) + 1e-8)
+    if abs(np.dot(v_min, v_max)) > 0.985:
+        return default_he
 
-    # Assign: hematoxylin typically has higher blue component (index 2)
-    if v1[2] > v2[2]:
-        HE = np.array([v1, v2])
+    # Assign Hematoxylin (higher ratio of index 0/2 absorbance) first
+    if v_min[0] > v_max[0]:
+        HE = np.array([v_min, v_max])
     else:
-        HE = np.array([v2, v1])
-
-    # Normalize rows
-    HE = HE / np.linalg.norm(HE, axis=1, keepdims=True)
+        HE = np.array([v_max, v_min])
     return HE
+
+
+def apply_stain_normalization(image: np.ndarray, cfg: dict, macenko_ref=None, cyclegan_normalizer=None) -> np.ndarray:
+    """
+    Unified stain normalization dispatcher wired to configs/config.yaml:
+      stain_norm: 'none' | 'macenko' | 'cyclegan'
+    """
+    mode = str(cfg.get("data", {}).get("stain_norm", "macenko")).lower()
+    if mode == "none":
+        return image
+    if mode == "macenko":
+        if macenko_ref is None:
+            macenko_ref = fit_macenko_reference(image)
+        return macenko_normalize(image, target_concentrations=macenko_ref)
+    if mode == "cyclegan":
+        if cyclegan_normalizer is None:
+            from cyclegan import CycleGANStainNormalizer
+            cyc_cfg = cfg.get("data", {}).get("cyclegan", {})
+            cyclegan_normalizer = CycleGANStainNormalizer(
+                cyc_cfg.get("checkpoint", "results/checkpoints/cyclegan_raw/cyclegan_best.pth"),
+                ngf=cyc_cfg.get("ngf", 24),
+                n_residual_blocks=cyc_cfg.get("n_residual_blocks", 4),
+            )
+        arr = image.astype(np.float32) / 255.0
+        out = cyclegan_normalizer.normalize_np(arr)
+        return np.clip(out * 255.0, 0, 255).astype(np.uint8)
+    raise ValueError(f"Unknown stain_norm mode: {mode}. Choose 'none', 'macenko', or 'cyclegan'.")
 
 
 def macenko_normalize(
