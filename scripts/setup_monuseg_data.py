@@ -15,6 +15,7 @@ Usage:
 """
 
 import os
+import subprocess
 import sys
 import shutil
 import zipfile
@@ -22,9 +23,7 @@ import tarfile
 import argparse
 from pathlib import Path
 
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
-from prepare_dataset import prepare_dataset
+# Canonical v2 data prep CLI lives at scripts/prepare_data.py
 
 
 def extract_archive(archive_path: Path, target_dir: Path):
@@ -109,8 +108,8 @@ def main():
         print(f"Found {n_imgs} images in {dest_root / 'images'}.")
 
     if args.prepare:
-        print("\nTriggering zero-leakage image-level splitting and tiling...")
-        prepare_dataset(args.config)
+        print("\nTriggering canonical v2 data preparation (raw + fixed Macenko + LAB domains)...")
+        subprocess.run([sys.executable, str(Path(__file__).parent / "prepare_data.py"), "--mode", "all"], check=True)
 
 
 if __name__ == "__main__":
