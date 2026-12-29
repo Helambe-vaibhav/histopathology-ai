@@ -145,31 +145,28 @@ After visually inspecting the generated PNGs, we executed three targeted enginee
 
 ---
 
-## 6. Saved Artifacts Index
+> **Branch Note (`v2-clean`):** Historical `v1` experiment scripts and intermediate PNGs mentioned in Sections 1–5 are preserved on git tag **`v1.0.0`**. On `v2-clean`, they are consolidated into `scripts/prepare_data.py` and `scripts/run_ablation.py`, with regression test `tests/test_macenko.py`.
 
-- **Code:**
+---
+
+## 6. Saved Artifacts Index (`v2-clean`)
+
+- **Core Code:**
+  - `src/preprocessing.py` — Bug-fixed Macenko (2009) + `apply_stain_normalization()` config dispatcher
   - `src/cyclegan.py` — Resize-Conv ResNet generator, 70×70 PatchGAN discriminator, CPU `ImagePool(50)`, `CycleGANStainNormalizer`
-  - `src/train_cyclegan.py` — 4GB-safe CycleGAN trainer with SSIM/PSNR eval & sample grids
-  - `src/train_unet_cyclegan_aug.py` — Controlled raw H&E A/B U-Net trainer & evaluator
-  - `scripts/prepare_cyclegan_domains.py` — Slide-level LAB clustering (cached tiles)
-  - `scripts/prepare_raw_tiles_and_domains.py` — Raw H&E tile extraction & slide-level LAB clustering
-  - `scripts/evaluate_cyclegan_ablation.py` — Zero-shot Macenko vs. CycleGAN evaluation
-  - `tests/test_cyclegan.py` — Unit tests & peak VRAM check
-- **Checkpoints:**
-  - `results/checkpoints/cyclegan/cyclegan_best.pth` (Run 1, cached tiles)
-  - `results/checkpoints/cyclegan_raw/cyclegan_best.pth` (Run 2, raw H&E, Resize-Conv)
-  - `results/checkpoints/unet_raw_baseline.pth`
-  - `results/checkpoints/unet_raw_cyclegan_aug.pth`
-- **Tables & Figures:**
-  - `results/tables/cyclegan_metrics.csv`
+  - `src/train_cyclegan.py` — 4GB-safe CycleGAN trainer with stratified LAB Wasserstein + SSIM/PSNR eval
+  - `scripts/prepare_data.py` — Unified raw / fixed Macenko / LAB domains CLI
+  - `scripts/run_ablation.py` — Canonical 4-method × 3-seed stitched-slide ablation + paired bootstrap CIs
+  - `tests/test_macenko.py` — Regression test preventing Macenko collinearity / black-pixel collapse
+  - `tests/test_cyclegan.py` — CycleGAN shape, loss, replay-buffer, and VRAM tests
+- **Saved Results:**
   - `results/tables/cyclegan_raw_metrics.csv`
-  - `results/tables/ablation_cyclegan.csv`
-  - `results/tables/ablation_cyclegan_raw_aug.csv`
-  - `results/figures/cyclegan_domain_samples.png`
-  - `results/figures/cyclegan_raw_domain_samples.png`
-  - `results/figures/cyclegan_samples_ep010.png`
+  - `results/tables/rigorous_ablation_summary.csv`
+  - `results/tables/rigorous_ablation_per_slide.csv`
+  - `results/tables/rigorous_ablation_ci.json`
+  - `results/figures/cyclegan_raw/cyclegan_loss_curve.png`
   - `results/figures/cyclegan_raw/cyclegan_samples_ep008.png`
-  - `results/figures/cyclegan_vs_macenko_comparison.png`
+  - `results/figures/cyclegan_raw_domain_samples.png`
 
 
 ---
@@ -179,7 +176,7 @@ After visually inspecting the generated PNGs, we executed three targeted enginee
 ### A. Root-Cause Bug Fix in Classical Macenko (`src/preprocessing.py`)
 - **The Bug:** The original `_get_stain_matrix()` ran `arctan2(proj[:,1], proj[:,0])` without orienting the eigenvectors first, causing `v1` and `v2` to collapse onto each other (`det(HE @ HE.T) = 3.65e-5`). This blew up `np.linalg.pinv(HE)` and inflated `maxC` to `[40.19, 54.13]`, turning **35–42% of every cached tile pure black** (`mean RGB = [18.0, 7.3, 15.8]`).
 - **The Fix:** Switched to Macenko (2009) covariance eigendecomposition (`np.linalg.eigh`), consistent positive-quadrant eigenvector orientation, and a collinearity guard (`|v_min · v_max| > 0.985` fallback). Also wired `apply_stain_normalization()` directly to `config.yaml`'s `stain_norm: 'none' | 'macenko' | 'cyclegan'`.
-- **Verification:** Across all 51 MoNuSeg slides (`scripts/prepare_fixed_macenko_tiles.py`), `maxC = [2.21, 1.43]`, `mean RGB = [164.3, 87.1, 116.2]` (vs. raw `[170.4, 83.7, 122.7]`), and **`mean zero-pixel fraction = 0.00000`**.
+- **Verification:** Across all 51 MoNuSeg slides (`scripts/prepare_data.py --mode macenko`), `maxC = [2.21, 1.43]`, `mean RGB = [164.3, 87.1, 116.2]` (vs. raw `[170.4, 83.7, 122.7]`), and **`mean zero-pixel fraction = 0.00000`**.
 
 ### B. Stratified Multi-Slide CycleGAN Evaluation (`src/train_cyclegan.py`)
 Replaced `files_A[:24]` with **42 evenly stratified tiles across all slides** and added **CIE LAB 1D Wasserstein stain-distribution distance**:
@@ -187,7 +184,7 @@ Replaced `files_A[:24]` with **42 evenly stratified tiles across all slides** an
 - `lab_w_after` (`Fake B` vs `Real B`): **`2.8285`** (**`70.5%` reduction** — proves genuine stain alignment, not identity collapse!)
 - `cycle_l1 = 0.1172`, `identity_l1 = 0.0964`, `SSIM(A, rec_A) = 0.7353`, `PSNR = 22.65 dB`
 
-### C. 4-Method × 3-Seed Full Stitched-Slide Ablation (`scripts/run_rigorous_ablation.py`)
+### C. 4-Method × 3-Seed Full Stitched-Slide Ablation (`scripts/run_ablation.py`)
 Protocol: Identical `UNet(base_ch=32)`, **3 seeds (`42, 43, 44`)**, **full `1,000×1,000` overlap-blended stitched slides** (zero double-counting), **per-model validation-set threshold calibration**, and **paired slide-level bootstrap 95% CIs (`1,000` resamples over the 9 test slides)**. Total runtime: `54m 49s`.
 
 | Method | Dice (mean ± std) | Dice 95% CI | PQ (mean ± std) | PQ 95% CI | SQ | DQ | Count Err | Area Err | Slide Lat. |

@@ -212,41 +212,27 @@ Instance Error Modes (Cohort Totals across 9 Slides):
 
 ---
 
-### 🔬 Multi-Stage Diagnostic Interpretability Dashboards
+### 🔬 Multi-Stage Diagnostic Interpretability
 
-We provide a complete 10-stage diagnostic inspection engine (`inspect_pipeline.py`) that decomposes and visualizes every intermediate transformation from raw optical microscopy scan to downstream cellular biomarker extraction:
+Multi-stage visualization utilities live in `src/interpretability.py` and `src/visualization.py` (with the legacy `inspect_pipeline.py` and `retrain_and_evaluate_full_pipeline.sh` preserved on tag `v1.0.0`).
 
-1. **Raw Slide Input:** 40× optical resolution biopsy scan.
-2. **Glass QC & Tissue Mask:** Rejects empty background glass via Otsu saturation thresholding.
-3. **Macenko Stain Normalization:** Aligns optical density components to standardized histology reference.
-4. **Pure Hematoxylin (H-Stain):** Isolated nuclear chromatin optical absorption channel.
-5. **Pure Eosin (E-Stain):** Isolated cytoplasmic and extracellular stromal matrix channel.
-6. **Sliding Tile Grid:** 256 × 256 px grid showing 50% overlap lines.
-7. **U-Net Probability Attention Heatmap:** Continuous sigmoidal nuclear activation confidence surface.
-8. **Cleaned Binary Mask:** Morphological hole-filling and tissue QC gating.
-9. **Optical Distance Mountain Range:** Euclidean distance transform modulated by pure hematoxylin optical density gradients.
-10. **Watershed Peak Seeds:** Sub-cellular marker coordinates placed on true local maxima.
-11. **Cleaved Nuclei Instances:** Touch-resolved instance boundaries rendered in distinct colors (**0 merged clumps, 0 split overcuts**).
-12. **Delaunay Spatial Cellular Crowding Graph:** Network connectivity analyzing tumor microenvironment clustering.
+Generated master dashboards across organs are available in `results/figures/interpretability/`.
 
-Generated master dashboards across organs are available in `results/figures/interpretability/`:
-- **Lung Slide:** [`results/figures/interpretability/master_interpretability_dashboard_TCGA-21-5784-01Z-00-DX1.png`](results/figures/interpretability/master_interpretability_dashboard_TCGA-21-5784-01Z-00-DX1.png) *(493 nuclei, 73.16% confidence)*
-- **Breast Slide:** [`results/figures/interpretability/master_interpretability_dashboard_TCGA-AR-A1AK-01Z-00-DX1.png`](results/figures/interpretability/master_interpretability_dashboard_TCGA-AR-A1AK-01Z-00-DX1.png) *(679 nuclei, 61.93% confidence)*
-- **Kidney Slide:** [`results/figures/interpretability/master_interpretability_dashboard_TCGA-B0-5698-01Z-00-DX1.png`](results/figures/interpretability/master_interpretability_dashboard_TCGA-B0-5698-01Z-00-DX1.png) *(446 nuclei, 66.65% confidence)*
-- **Prostate Slide:** [`results/figures/interpretability/master_interpretability_dashboard_TCGA-HE-7130-01Z-00-DX1.png`](results/figures/interpretability/master_interpretability_dashboard_TCGA-HE-7130-01Z-00-DX1.png) *(1,155 nuclei, 65.17% confidence)*
-
-#### How to Run Retraining, Evaluation & Dashboard Generation:
+#### Quickstart (Clean `v2` Pipeline)
 
 ```bash
-# 1. Retrain and evaluate full unified pipeline end-to-end:
-bash scripts/retrain_and_evaluate_full_pipeline.sh
+# 1. Prepare raw H&E tiles, bug-fixed Macenko tiles, and train-only LAB stain domains:
+python scripts/prepare_data.py --mode all
 
-# 2. Run standalone visual inspector on any biopsy slide:
-python inspect_pipeline.py \
-    --image data/MoNuSeg/images/TCGA-21-5784-01Z-00-DX1.tif \
-    --weights results/checkpoints/unet_full_pipeline_best.pth \
-    --threshold 0.15 \
-    --min-distance 5
+# 2. (Optional) Train Resize-Conv CycleGAN + measure LAB Wasserstein stain alignment:
+python src/train_cyclegan.py --manifest data/MoNuSeg/cyclegan_raw_domains.json --epochs 8 --decay-start 4 --max-samples 160 --ngf 24 --ndf 24 --n-blocks 4 --out-ckpt-dir results/checkpoints/cyclegan_raw --out-fig-dir results/figures/cyclegan_raw --out-csv results/tables/cyclegan_raw_metrics.csv
+
+# 3. Run canonical 4-method x 3-seed stitched-slide ablation with paired bootstrap 95% CIs:
+python scripts/run_ablation.py --epochs 5 --batch-size 2 --seeds 42,43,44 --max-train-tiles 500
+
+# 4. Run regression tests (Macenko zero-black guarantee + CycleGAN VRAM/shape check):
+python tests/test_macenko.py
+python tests/test_cyclegan.py
 ```
 
 ---
@@ -278,45 +264,29 @@ The benchmark reports:
 
 ---
 
-## 🔄 CycleGAN Stain Normalization Extension (4GB-Safe)
+## 🔄 CycleGAN & Bug-Fixed Macenko Benchmark (v2 Results)
 
-An unpaired **CycleGAN** module (`src/cyclegan.py`, `src/train_cyclegan.py`) was added to evaluate learned stain translation alongside classical Macenko normalization on MoNuSeg (`256×256` tiles, `NVIDIA T400 4GB`).
+Full experimental narrative, bugs fixed, and statistical analysis live in [`CYCLEGAN_EXPERIMENT_REPORT.md`](CYCLEGAN_EXPERIMENT_REPORT.md). *(Historical `v1` scripts and intermediate figures are preserved on tag `v1.0.0`.)*
 
-### Setup
-- **Slide-level unpaired domains** (`scripts/prepare_cyclegan_domains.py`, train split only, zero leakage):
-  - **Domain A (Source):** 13 slides / 637 tiles (mean LAB `[6.48, 6.56, -3.32]`)
-  - **Domain B (Target):** 22 slides / 1,078 tiles (mean LAB `[11.98, 10.65, -5.49]`)
-- **Architecture:** Lightweight ResNet generators (`ngf=24`, 4 residual blocks, InstanceNorm, ReflectionPad) + `70×70` PatchGAN discriminators (`ndf=24`), LSGAN + Cycle-L1 (`λ=10`) + Identity-L1 (`λ=5`), CPU-backed `ImagePool(50)`.
-- **Unit tests:** `tests/test_cyclegan.py` verifies forward shapes, cycle/identity backward pass, replay buffer, and peak VRAM (`320.1 MB` at `ngf=32, 6 blocks`).
+### 1. Macenko SVD Bug Fix (`src/preprocessing.py`, `tests/test_macenko.py`)
+- Fixed an eigenvector sign-flip collinearity bug (`det(HE @ HE.T) = 3.65e-5`) that blew up `maxC` to `[40.19, 54.13]` and turned **35–42% of cached tiles pure black**.
+- Switched to Macenko (2009) covariance eigendecomposition + collinearity guard + unified `apply_stain_normalization()` dispatcher (`stain_norm: 'none' | 'macenko' | 'cyclegan'`).
+- Verified across all 51 MoNuSeg slides: `maxC = [2.21, 1.43]`, **`mean zero-pixel fraction = 0.00000`**.
 
-### CycleGAN Reconstruction Metrics (`results/tables/cyclegan_metrics.csv`)
-- **Training time:** `702.1s` (10 epochs, 160 unpaired steps/epoch, linear LR decay from epoch 5)
-- **Convergence:** `loss_G: 3.7825 → 1.8290` | `loss_D: 0.6228 → 0.4819` | `cycle_l1: 0.1202 → 0.0691` (Ep 9) | `identity_l1: 0.1764 → 0.1029` (Ep 10)
-- **Best cycle reconstruction (Ep 9):** `SSIM(A, rec_A) = 0.7668`, `PSNR = 22.27 dB`
+### 2. Unpaired Resize-Conv CycleGAN (`src/cyclegan.py`, `src/train_cyclegan.py`)
+- Eliminated `ConvTranspose2d` checkerboard artifacts using **bilinear Resize-Conv** (`Upsample + ReflectionPad2d + Conv2d`) with `70×70` PatchGAN, LSGAN + Cycle-L1 (`λ=10`) + Identity-L1 (`λ=5`), CPU `ImagePool(50)`.
+- Stratified 42-tile evaluation across all train slides showed **`70.5%` reduction in LAB Wasserstein stain-distribution distance** (`9.5973 → 2.8285`), `SSIM(A, rec_A) = 0.7353`, `PSNR = 22.65 dB`.
 
-### Downstream Segmentation Ablation (`scripts/evaluate_cyclegan_ablation.py`, all 441 test tiles)
+### 3. Canonical 4-Method × 3-Seed Stitched-Slide Ablation (`scripts/run_ablation.py`)
+Evaluated on **full `1,000×1,000` overlap-blended stitched slides** (9 held-out test slides, 3 seeds, per-model val-calibrated thresholds, paired slide-level bootstrap 95% CIs — `results/tables/rigorous_ablation_summary.csv`, `results/tables/rigorous_ablation_ci.json`):
 
-| Method | Dice | IoU | PQ | Count Error | Area Error | Latency/Tile | Throughput |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Macenko Baseline (existing tiles)** | **0.7114** | **0.5564** | **0.3528** | **19.6%** | **37.1%** | `85.9 ms` | `11.7 tiles/s` |
-| **CycleGAN (`G_AB`, zero-shot into frozen U-Net)** | 0.3552 | 0.2305 | 0.1086 | 36.2% | 70.9% | `106.8 ms` | `9.4 tiles/s` |
+| Method | Dice (mean ± std) | Dice 95% CI | PQ (mean ± std) | PQ 95% CI | SQ | DQ | Count Err | Area Err |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`macenko_fixed`** | **`0.7963 ± 0.0015`** | `[0.7778, 0.8138]` | **`0.5154 ± 0.0058`** | `[0.4766, 0.5567]` | **`0.7277`** | **`0.7071`** | **`14.5%`** | `19.8%` |
+| `raw_hsv_jitter` | `0.7787 ± 0.0056` | `[0.7635, 0.7947]` | `0.4838 ± 0.0008` | `[0.4339, 0.5239]` | `0.7174` | `0.6731` | `20.6%` | `18.8%` |
+| `raw_baseline` | `0.7743 ± 0.0103` | `[0.7537, 0.7944]` | `0.4821 ± 0.0115` | `[0.4323, 0.5250]` | `0.7180` | `0.6700` | `17.2%` | **`16.6%`** |
+| `raw_cyclegan_aug` | `0.7702 ± 0.0072` | `[0.7514, 0.7904]` | `0.4695 ± 0.0048` | `[0.4202, 0.5128]` | `0.7129` | `0.6573` | `17.3%` | **`16.6%`** |
 
-### Key Findings (Honest Error Analysis)
-1. **Distribution mismatch on frozen U-Net:** Inserting CycleGAN zero-shot before a U-Net trained on Macenko-normalized tiles degrades Dice (`0.7114 → 0.3552`).
-2. **Tile preprocessing note:** The cached `tiles/` images are already high-contrast, dark-background normalized patches (not raw pink/purple H&E), reducing the headroom for stain normalization alone.
-3. **Visual artifact observed:** `ConvTranspose2d` upsampling introduced mild checkerboard patterns in `fake_B` / `fake_A` (see `results/figures/cyclegan_samples_ep010.png` and `results/figures/cyclegan_vs_macenko_comparison.png`).
-4. **Next improvements:** Train CycleGAN on **raw unnormalized H&E tiles**, replace `ConvTranspose2d` with `Upsample + Conv2d`, and retrain/fine-tune the U-Net with CycleGAN **training-time stain augmentation** (zero test-time overhead).
-
-### Raw Unnormalized H&E Follow-Up (Resize-Conv + Training-Time Stain Aug)
-After diagnosing checkerboard artifacts (`ConvTranspose2d`) and pre-normalized dark tiles, we:
-1. Upgraded `ResNetGenerator` in `src/cyclegan.py` to **bilinear Resize-Conv** (`Upsample + ReflectionPad2d + Conv2d`) — visually eliminating checkerboard artifacts (`results/figures/cyclegan_raw/cyclegan_samples_ep008.png`).
-2. Extracted **raw unnormalized H&E tiles** (`scripts/prepare_raw_tiles_and_domains.py`) preserving the exact 35/7/9 slide split (Domain A pink/eosin: 14 slides / 686 tiles, mean LAB `[62.15, 27.85, -10.47]`; Domain B purple/hematoxylin: 21 slides / 1,029 tiles, mean LAB `[46.12, 25.53, -20.65]`).
-3. Trained Resize-Conv CycleGAN on raw H&E (`8 epochs`, `649.3s`, `SSIM=0.7310`, `PSNR=22.51 dB`, `cycle_l1: 0.1951 → 0.1197`, `identity_l1: 0.1735 → 0.0908`).
-4. Ran a controlled A/B comparison (`src/train_unet_cyclegan_aug.py`, `UNet(base_ch=32)`, 500 train tiles, 12 epochs, evaluated on all 441 raw test tiles):
-
-| Method | Dice | IoU | PQ | Count Error | Area Error | Latency/Tile | Throughput |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **U-Net Raw H&E Baseline** | 0.7644 | 0.6212 | **0.4865** | 20.7% | 20.2% | `35.0 ms` | `28.6 tiles/s` |
-| **U-Net Raw H&E + CycleGAN Stain Aug (`p=0.5`)** | **0.7677** | **0.6269** | 0.4730 | **20.1%** | **19.4%** | **`34.3 ms`** | **`29.2 tiles/s`** |
-
-**Verdict:** CycleGAN **training-time stain augmentation** delivered small, real gains in **Dice (+0.0033), IoU (+0.0057), count error (-0.6 pts), and area error (-0.8 pts)** with **zero extra test-time latency**, while slightly trailing in **PQ (-0.0135)** due to marginally softer nuclei boundaries under 8-epoch CycleGAN translation. Results saved to `results/tables/ablation_cyclegan_raw_aug.csv`.
+- **`macenko_fixed` vs `raw_baseline`:** `Δ Dice = +0.0220 [+0.0053, +0.0442]` (`P=0.998`), `Δ PQ = +0.0333 [+0.0120, +0.0584]` (`P=0.998`).
+- **`raw_cyclegan_aug` vs `raw_baseline`:** `Δ Dice = -0.0041` (`P=0.200`), `Δ PQ = -0.0126 [-0.0191, -0.0052]` (`P=0.000`) — mild GAN boundary softening hurt instance PQ compared to physics-based Macenko.
+- **`raw_cyclegan_aug` vs `raw_hsv_jitter`:** `Δ Dice = -0.0086` (`P=0.001`), `Δ PQ = -0.0143` (`P=0.000`).
