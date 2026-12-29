@@ -28,6 +28,15 @@ All methods use an identical `UNet(base_ch=32)`, full `1,000×1,000` overlap-ble
 
 ---
 
+## Key Insights Gained
+1. **Debug classical preprocessing before adding complex models.** A hidden Macenko eigenvector sign-flip bug (`det = 3.65e-5`) turned 35–42% of cached tiles pure black. Fixing it jumped performance from `PQ 0.3528 → 0.5154` (`+0.163 PQ`) — far bigger than any deep-learning tweak.
+2. **Single-seed wins can be pure noise.** Our initial single-seed CycleGAN run looked like `+0.0033` Dice. Moving to **3 seeds + full stitched slides + paired bootstrap 95% CIs** reversed that to `-0.0041` Dice (`P=0.200`) and `-0.0126` PQ (`P=0.000`).
+3. **Distribution alignment ≠ downstream accuracy.** CycleGAN genuinely closed the LAB Wasserstein stain gap by **`70.5%`**, yet mild boundary softening (`SQ: 0.7180 → 0.7129`, `DQ: 0.6700 → 0.6573`) slightly hurt watershed-based instance PQ.
+4. **Never drop a GAN zero-shot into a frozen segmenter.** Inserting CycleGAN before a frozen Macenko-trained U-Net collapsed Dice (`0.7114 → 0.3552`). Training-time augmentation adds zero test-time latency, and physics-based Macenko remains the strongest, safest baseline on MoNuSeg.
+5. **Visual inspection beats metrics alone.** Inspecting generated PNGs immediately exposed both the `ConvTranspose2d` checkerboard artifact (fixed with bilinear **Resize-Conv**) and the corrupted dark cached tiles.
+
+---
+
 ## How It Works
 
 ```mermaid
