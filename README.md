@@ -178,11 +178,17 @@ histopathology-ai/
 
 ---
 
-## Limitations
-- **Small dataset:** MoNuSeg has 51 slides (9 test slides); multi-center external cohorts are needed for clinical generalization.
-- **Organ confounding:** Slide stain differences can correlate with organ type and nuclei density.
-- **Watershed post-processing:** Severely overlapping nuclei may still merge/split; instance-aware architectures (HoVer-Net, StarDist, Cellpose) or pathology foundation models (UNI, Virchow) are stronger production alternatives.
+## Limitations & Known Cons
+- **Small single-benchmark dataset:** MoNuSeg has only 51 slides (9 test slides); slide-level variance is large and external multi-center cohorts are required for clinical claims.
+- **500-tile subset in the 3-seed ablation:** `scripts/run_ablation.py` trained on 500 of the 1,715 available training tiles (`5` epochs, `base_ch=32`) to fit shared-GPU compute limits — full-data training at higher capacity remains to be re-run.
+- **No dedicated out-of-domain (OOD) stain test yet:** The 9 test slides are mixed across stain styles; an explicit train-on-Domain-A → test-on-Domain-B split would better stress-test cross-scanner generalization.
+- **CycleGAN undertrained & softer boundaries:** The 4GB-safe CycleGAN (`ngf=24, 4 ResBlocks, 8 epochs`) reduced the LAB stain gap by `70.5%`, but was not trained long enough for razor-sharp membranes — hurting instance PQ (`-0.0126`, `P=0.000`). No explicit edge/SSIM/LPIPS loss or FID/KID metric is included yet.
+- **No hallucination / centroid-drift audit on GAN outputs:** CycleGAN can introduce subtle high-frequency steganographic or texture artifacts in medical images; downstream clinical use of GANs requires strict verification.
+- **Organ & density confounding:** Unsupervised `k=2` LAB stain clustering partially correlates with organ type and nuclei density (Domain B includes denser, darker lymphocyte-heavy regions).
+- **Macenko assumptions:** Assumes a two-stain Beer–Lambert medium (H&E); fails on special counterstains, melanin, DAB, or heavy scanner artifacts.
+- **Watershed post-processing limits:** Severely overlapping or crushed chromatin still merges/splits; instance-aware architectures (**HoVer-Net, StarDist, Cellpose, CellViT**) or pathology foundation models (**UNI, Virchow, Prov-GigaPath**) are stronger production alternatives.
 - **Annotation noise:** Manual polygon ground truth carries ~5–10% inter-observer IoU disagreement.
+- **Not for clinical diagnosis:** Research and educational prototype only — lacks regulatory clearance (FDA/CE-IVDR), audit-grade provenance, and pathologist concordance studies.
 
 ---
 
