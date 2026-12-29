@@ -12,6 +12,18 @@ An end-to-end, reproducible PyTorch pipeline that takes H&E biopsy slides (`.tif
 
 ---
 
+## What This Project Includes
+- **Zero-leakage MoNuSeg pipeline:** Strict slide-level `35 / 7 / 9` train/val/test splits (`scripts/prepare_data.py`).
+- **Config-driven stain normalization (`configs/config.yaml`):** Switch seamlessly between **bug-fixed Macenko (2009)**, **Raw H&E**, and **CycleGAN** via `apply_stain_normalization()`.
+- **4GB-VRAM-safe unpaired CycleGAN:** Bilinear **Resize-Conv** ResNet generator (no checkerboards), `70×70` PatchGAN discriminator, LSGAN + Cycle-L1 + Identity-L1, CPU-backed `ImagePool(50)`, and stratified **LAB Wasserstein** stain-gap evaluation.
+- **U-Net nuclei segmentation:** Scratch `UNet` (`base_ch=32 / 64`) + optional pretrained `ResNet-34` encoder, Combined BCE + Soft Dice loss, and overlap-blend stitching back to full `1,000×1,000` slides.
+- **Instance separation & biomarkers:** Distance-transform watershed splitting touching nuclei, plus morphological & spatial metrics (count, area, circularity, eccentricity, density, KDTree nearest-neighbor distance).
+- **Statistically rigorous benchmarking:** 4-method × 3-seed stitched-slide ablation with per-model val-calibrated thresholds and paired slide-level bootstrap 95% CIs (`scripts/run_ablation.py`).
+- **Interpretability, benchmarking & UI:** TP/FP/FN error maps, multi-stage H&E/watershed diagnostics, FP32 vs. AMP latency/VRAM benchmark, and an interactive **Gradio** web app (`app.py`).
+- **Regression & unit tests:** 7 test suites including Macenko zero-black-pixel/collinearity guards (`tests/test_macenko.py`) and CycleGAN shape/VRAM checks (`tests/test_cyclegan.py`).
+
+---
+
 ## Key Verified Results (MoNuSeg — 9 Held-Out Stitched Test Slides, 3 Seeds)
 
 All methods use an identical `UNet(base_ch=32)`, full `1,000×1,000` overlap-blended stitched slides (zero double-counting), per-model val-calibrated thresholds, and paired slide-level bootstrap 95% CIs (`1,000` resamples):
