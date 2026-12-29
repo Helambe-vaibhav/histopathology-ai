@@ -1,3 +1,0 @@
-method,dice,iou,pq,sq,dq,count_error_pct,area_error_pct,latency_ms_per_tile,throughput_tiles_s
-U-Net Raw H&E Baseline,0.7644,0.6212,0.4865,0.7265,0.6683,20.72,20.22,34.95,28.61
-U-Net Raw H&E + CycleGAN Stain Aug,0.7677,0.6269,0.473,0.7169,0.6573,20.15,19.45,34.28,29.17

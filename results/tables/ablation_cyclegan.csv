@@ -1,3 +1,0 @@
-method,dice,iou,pq,sq,dq,count_error_pct,area_error_pct,latency_ms_per_tile,throughput_tiles_s
-Macenko Baseline (existing tiles),0.7114,0.5564,0.3528,0.6834,0.5139,19.63,37.12,85.87,11.65
-CycleGAN Stain Norm (G_AB),0.3552,0.2305,0.1086,0.5614,0.1693,36.17,70.91,106.78,9.36
