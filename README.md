@@ -2,6 +2,7 @@
 
 **Robust Nuclei Segmentation, Stain Normalization, and Morphological Quantification for H&E Whole-Slide Images**
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Helambe-vaibhav/histopathology-ai/blob/v2-clean/notebooks/colab_quickstart.ipynb)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg)](https://pytorch.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
